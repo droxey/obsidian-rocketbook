@@ -81,6 +81,10 @@ cat email.json | python raw/rocketbook/_processor/cli.py --vault-root .
 # appended); stdout is the text. Tesseract reads images, not PDFs.
 python raw/rocketbook/_processor/cli.py --vault-root . --input email.json \
   --ocr-cmd "tesseract {} stdout"
+
+# Optional Workbench tasks: open checkbox lines get source fields
+python raw/rocketbook/_processor/cli.py --vault-root . --input email.json \
+  --workbench-tasks
 ```
 
 The CLI prints a JSON result. Exit codes: `0` processed or duplicate,
@@ -91,6 +95,7 @@ From Python:
 ```python
 import ingest
 result = ingest.process_email(email_dict, "/path/to/vault")
+result = ingest.process_email(email_dict, "/path/to/vault", workbench_tasks=True)
 ```
 
 ## Rules
@@ -106,6 +111,14 @@ result = ingest.process_email(email_dict, "/path/to/vault")
   `--ocr-cmd` (PDF and JPG only, never GIF). Text from the first footer
   line (`--`, `Sent from ... Rocketbook`, `getrocketbook.com`) on is
   dropped. No text gives `transcribed: false`.
+- **Workbench tasks (off by default):** with `--workbench-tasks` (or
+  `process_email(..., workbench_tasks=True)`), each open checkbox line in
+  the transcription (`- [ ]`, `* [ ]`, `[ ]`, `☐`, with any indent) becomes
+  `- [ ] <text> [source:: rocketbook] [source-ref:: YYYY-MM-DD]`. The
+  date is the scan's UTC date. Checked boxes, empty boxes and lines that
+  already have `[source::` are not changed. The other Workbench fields
+  (`id`, `status`, `priority`, `area`, `owner`, dates, `rollovers`) are
+  set at triage, not here.
 - **Bundles:** a PDF with more than one page goes to `_bundles/`.
 - **Dedup:** SHA256 of the scan file. A known hash is skipped and
   logged as `duplicate`. If `processed-hashes.json` is missing or bad,
