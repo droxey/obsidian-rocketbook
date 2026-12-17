@@ -346,3 +346,72 @@ def test_base64_attachment_and_ocr_placeholder(tmp_path, vault):
     fm, body = read_note(rb(vault) / "2026" / "08" / "Whiteboard.md")
     assert fm["transcribed"] is True
     assert "OCR of jpg" in body
+
+
+# Workbench tasks (opt-in)
+
+TASK_TEXT = ("Errands\n"
+             "- [ ] Call Sam about the lease\n"
+             "  [ ] Buy soil\n"
+             "☐ Email the class\n"
+             "* [ ] Fix bike\n"
+             "- [x] Paid rent\n"
+             "- [ ]\n"
+             "- [ ] Already tagged [source:: rocketbook] [source-ref:: 2026-08-01]\n"
+             "Plain line with [ ] inside\n")
+REF = "[source:: rocketbook] [source-ref:: 2026-08-02]"
+
+
+def test_to_workbench_tasks_converts_open_checkboxes():
+    """Open checkbox lines get Workbench provenance; others stay as is."""
+    out = ingest.to_workbench_tasks(TASK_TEXT, "2026-08-02").splitlines()
+    assert out == [
+        "Errands",
+        f"- [ ] Call Sam about the lease {REF}",
+        f"  - [ ] Buy soil {REF}",
+        f"- [ ] Email the class {REF}",
+        f"- [ ] Fix bike {REF}",
+        "- [x] Paid rent",
+        "- [ ]",
+        "- [ ] Already tagged [source:: rocketbook] [source-ref:: 2026-08-01]",
+        "Plain line with [ ] inside",
+    ]
+    assert ingest.to_workbench_tasks(None, "2026-08-02") is None
+
+
+def test_workbench_tasks_off_by_default(tmp_path, vault):
+    """Without the option the transcription is written unchanged."""
+    email = make_email(tmp_path, "Errands", [("sample.pdf", "Errands.pdf")],
+                       body=TASK_TEXT)
+    ingest.process_email(email, vault)
+    _, body = read_note(rb(vault) / "2026" / "08" / "Errands.md")
+    assert body == f"\n![[Errands.pdf]]\n\n{TASK_TEXT}"
+    assert "[source::" not in body.split("Already tagged")[0]
+
+
+def test_workbench_tasks_in_note_body(tmp_path, vault):
+    """With the option, task lines use the scan date as source-ref."""
+    email = make_email(tmp_path, "Errands", [("sample.pdf", "Errands.pdf")],
+                       body=TASK_TEXT)
+    result = ingest.process_email(email, vault, workbench_tasks=True)
+    assert result["status"] == "processed"
+    fm, body = read_note(rb(vault) / "2026" / "08" / "Errands.md")
+    assert fm["transcribed"] is True
+    assert body.startswith("\n![[Errands.pdf]]\n\nErrands\n")
+    assert f"- [ ] Call Sam about the lease {REF}\n" in body
+    assert "- [x] Paid rent\n" in body
+
+
+def test_cli_workbench_tasks_flag(tmp_path, vault):
+    """--workbench-tasks turns the option on from the CLI."""
+    email = make_email(tmp_path, "Errands", [("sample.pdf", "Errands.pdf")],
+                       body=TASK_TEXT)
+    input_path = tmp_path / "email.json"
+    input_path.write_text(json.dumps(email), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(PROCESSOR_DIR / "cli.py"), "--vault-root", str(vault),
+         "--input", str(input_path), "--workbench-tasks"],
+        capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    _, body = read_note(rb(vault) / "2026" / "08" / "Errands.md")
+    assert f"- [ ] Fix bike {REF}\n" in body

@@ -45,8 +45,12 @@ FOOTER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# An open checkbox line: optional indent and list marker, then "[ ]" or a
+# ballot box, then the task text. Checked boxes are left alone.
+OPEN_CHECKBOX_RE = re.compile(r"^(\s*)(?:[-*+]\s+)?(?:\[ \]|[\u2610\u25a1])\s+(\S.*)$")
 
-Ctx = namedtuple("Ctx", "vault_root email when ocr_cmd single")
+
+Ctx = namedtuple("Ctx", "vault_root email when ocr_cmd single workbench_tasks")
 
 
 class IngestError(Exception):
@@ -279,6 +283,27 @@ def _clean_transcript(text):
     return cleaned or None
 
 
+def to_workbench_tasks(text, scan_date):
+    """Turn open checkbox lines into Workbench capture lines.
+
+    ``- [ ] Call Sam`` becomes
+    ``- [ ] Call Sam [source:: rocketbook] [source-ref:: <scan_date>]``.
+    Checked boxes, empty boxes, lines that already have ``[source::`` and
+    all other lines are kept as they are. Returns None for no text.
+    """
+    if text is None:
+        return None
+    ref = f"[source:: rocketbook] [source-ref:: {scan_date}]"
+    lines = []
+    for line in text.split("\n"):
+        match = OPEN_CHECKBOX_RE.match(line)
+        if match and "[source::" not in line:
+            indent, task = match.groups()
+            line = f"{indent}- [ ] {task.rstrip()} {ref}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def _ocr_argv(ocr_cmd, scan_path):
     """Put the scan path where ``{}`` is, or at the end."""
     argv = [str(scan_path) if arg == "{}" else arg for arg in ocr_cmd]
@@ -502,6 +527,12 @@ def _note_data(ctx, scan, scan_hash, originals, has_txt):
     pages = get_pdf_page_count(originals[0]) if ext == ".pdf" else 1
     root = rocketbook_root(ctx.vault_root)
     dest = root / "_bundles" if pages > 1 else root / f"{when:%Y}" / f"{when:%m}"
+    transcription = extract_transcription(
+        originals[1] if has_txt else None,
+        email.get("body_text") if ctx.single else None,
+        ctx.ocr_cmd, originals[0])
+    if ctx.workbench_tasks:
+        transcription = to_workbench_tasks(transcription, f"{when:%Y-%m-%d}")
     data = {
         "title": parse_smart_title(email.get("subject"), scan["filename"]) or fallback,
         "fallback_title": fallback,
@@ -509,10 +540,7 @@ def _note_data(ctx, scan, scan_hash, originals, has_txt):
         "tags": parse_smart_tags(email.get("subject"), scan["filename"]),
         "ext": ext,
         "scan_path": originals[0],
-        "transcription": extract_transcription(
-            originals[1] if has_txt else None,
-            email.get("body_text") if ctx.single else None,
-            ctx.ocr_cmd, originals[0]),
+        "transcription": transcription,
         "bundle": pages > 1,
         "bundle_pages": pages,
         "hash": scan_hash,
@@ -582,11 +610,13 @@ def _overall_status(items):
     return "failed"
 
 
-def process_email(input_json, vault_root, ocr_cmd=None):
+def process_email(input_json, vault_root, ocr_cmd=None, workbench_tasks=False):
     """Process one scan email. Returns a result dict with a ``status``.
 
     status is "processed" if any scan became a note, "duplicate" if every
-    scan was already ingested, "failed" otherwise.
+    scan was already ingested, "failed" otherwise. With
+    ``workbench_tasks=True``, open checkbox lines in the transcription get
+    Workbench provenance (see ``to_workbench_tasks``).
     """
     email = json.loads(input_json) if isinstance(input_json, str) else dict(input_json)
     _ensure_dirs(vault_root)
@@ -599,7 +629,7 @@ def process_email(input_json, vault_root, ocr_cmd=None):
                     "error_file": _fail(vault_root, email, exc)}
 
         store = load_or_rebuild_store(vault_root)
-        ctx = Ctx(vault_root, email, when, ocr_cmd, len(scans) == 1)
+        ctx = Ctx(vault_root, email, when, ocr_cmd, len(scans) == 1, workbench_tasks)
         items = []
         for scan, txt in _pair_transcripts(scans, txts):
             try:

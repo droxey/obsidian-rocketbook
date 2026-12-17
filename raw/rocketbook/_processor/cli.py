@@ -2,6 +2,7 @@
 
 Usage:
     python cli.py --vault-root VAULT [--input email.json] [--ocr-cmd "tesseract - -"]
+                  [--workbench-tasks]
 
 Reads JSON from --input or stdin, prints the result as JSON, and exits
 0 for processed or duplicate, 1 for failed, 2 for bad input.
@@ -26,6 +27,8 @@ def main(argv=None):
     parser.add_argument("--input", help="email JSON file (default: stdin)")
     parser.add_argument("--ocr-cmd",
                         help="OCR command; the scan path is appended, stdout is the text")
+    parser.add_argument("--workbench-tasks", action="store_true",
+                        help="add Workbench source fields to open checkbox lines")
     args = parser.parse_args(argv)
 
     try:
@@ -39,7 +42,8 @@ def main(argv=None):
         return 2
 
     ocr_cmd = shlex.split(args.ocr_cmd) if args.ocr_cmd else None
-    result = ingest.process_email(email, args.vault_root, ocr_cmd=ocr_cmd)
+    result = ingest.process_email(email, args.vault_root, ocr_cmd=ocr_cmd,
+                                  workbench_tasks=args.workbench_tasks)
     print(json.dumps(result, indent=2))
     return 1 if result["status"] == "failed" else 0
 
