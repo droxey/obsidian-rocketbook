@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.zip
+
+# Runtime state written by the processor inside a vault
+raw/rocketbook/_processor/processed-hashes.json
