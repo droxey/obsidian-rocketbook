@@ -56,7 +56,9 @@ python -m pylint raw/rocketbook/_processor
 npx markdownlint-cli2 "**/*.md"
 ```
 
-All tests must pass before you commit.
+All tests must pass before you commit. CI
+(`.github/workflows/ci.yml`) runs the same checks on every push and pull
+request to `main`.
 
 ## Commits
 
