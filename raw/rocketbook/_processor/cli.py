@@ -28,7 +28,7 @@ def main(argv=None):
     parser.add_argument("--ocr-cmd",
                         help="OCR command; the scan path is appended, stdout is the text")
     parser.add_argument("--workbench-tasks", action="store_true",
-                        help="add Workbench source fields to open checkbox lines")
+                        help="add Workbench id and source fields to open checkbox lines")
     args = parser.parse_args(argv)
 
     try:

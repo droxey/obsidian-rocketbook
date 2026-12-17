@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import uuid
 from collections import namedtuple
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -283,23 +284,44 @@ def _clean_transcript(text):
     return cleaned or None
 
 
-def to_workbench_tasks(text, scan_date):
+def stable_uuid7(when, scan_hash, number):
+    """Return a UUIDv7 that is the same for the same scan and task number.
+
+    The 48-bit time is the scan time in Unix milliseconds. The 74 other
+    bits come from SHA256 of the scan hash and the task number, so a
+    re-ingest of the same scan gives the same ids.
+    """
+    millis = int(when.timestamp() * 1000) & ((1 << 48) - 1)
+    digest = hashlib.sha256(f"{scan_hash}:{number}".encode()).digest()
+    rand = int.from_bytes(digest[:10], "big")
+    rand_a = rand >> 68 & 0xFFF
+    rand_b = rand & ((1 << 62) - 1)
+    value = millis << 80 | 0x7 << 76 | rand_a << 64 | 0b10 << 62 | rand_b
+    return str(uuid.UUID(int=value))
+
+
+def to_workbench_tasks(text, when, scan_hash):
     """Turn open checkbox lines into Workbench capture lines.
 
     ``- [ ] Call Sam`` becomes
-    ``- [ ] Call Sam [source:: rocketbook] [source-ref:: <scan_date>]``.
-    Checked boxes, empty boxes, lines that already have ``[source::`` and
-    all other lines are kept as they are. Returns None for no text.
+    ``- [ ] Call Sam [id:: <uuidv7>] [source:: rocketbook] [source-ref:: <date>]``.
+    The id comes from ``stable_uuid7`` (scan time, scan hash, task number)
+    and the date is the scan's UTC date. Checked boxes, empty boxes, lines
+    that already have ``[source::`` and all other lines are kept as they
+    are. Returns None for no text.
     """
     if text is None:
         return None
-    ref = f"[source:: rocketbook] [source-ref:: {scan_date}]"
+    ref = f"[source:: rocketbook] [source-ref:: {when:%Y-%m-%d}]"
     lines = []
+    number = 0
     for line in text.split("\n"):
         match = OPEN_CHECKBOX_RE.match(line)
         if match and "[source::" not in line:
             indent, task = match.groups()
-            line = f"{indent}- [ ] {task.rstrip()} {ref}"
+            task_id = stable_uuid7(when, scan_hash, number)
+            number += 1
+            line = f"{indent}- [ ] {task.rstrip()} [id:: {task_id}] {ref}"
         lines.append(line)
     return "\n".join(lines)
 
@@ -532,7 +554,7 @@ def _note_data(ctx, scan, scan_hash, originals, has_txt):
         email.get("body_text") if ctx.single else None,
         ctx.ocr_cmd, originals[0])
     if ctx.workbench_tasks:
-        transcription = to_workbench_tasks(transcription, f"{when:%Y-%m-%d}")
+        transcription = to_workbench_tasks(transcription, when, scan_hash)
     data = {
         "title": parse_smart_title(email.get("subject"), scan["filename"]) or fallback,
         "fallback_title": fallback,
