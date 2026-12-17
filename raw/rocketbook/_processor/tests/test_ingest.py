@@ -7,9 +7,12 @@ filename safety, collisions, CLI).
 
 import base64
 import json
+import re
 import shutil
 import subprocess
 import sys
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -360,23 +363,56 @@ TASK_TEXT = ("Errands\n"
              "- [ ] Already tagged [source:: rocketbook] [source-ref:: 2026-08-01]\n"
              "Plain line with [ ] inside\n")
 REF = "[source:: rocketbook] [source-ref:: 2026-08-02]"
+WHEN = datetime(2026, 8, 2, 10, 30, 10, tzinfo=timezone.utc)
+SCAN_HASH = "sha256:" + "ab" * 32
+TASK_RE = re.compile(r"^(\s*)- \[ \] (.+) \[id:: ([0-9a-f-]{36})\] "
+                     + re.escape(REF) + "$")
+
+
+def task_ids(text):
+    """Return {task text: id} for every Workbench task line in text."""
+    found = {}
+    for line in text.splitlines():
+        match = TASK_RE.match(line)
+        if match:
+            found[match.group(2)] = match.group(3)
+    return found
 
 
 def test_to_workbench_tasks_converts_open_checkboxes():
-    """Open checkbox lines get Workbench provenance; others stay as is."""
-    out = ingest.to_workbench_tasks(TASK_TEXT, "2026-08-02").splitlines()
+    """Open checkbox lines get an id and provenance; others stay as is."""
+    out = ingest.to_workbench_tasks(TASK_TEXT, WHEN, SCAN_HASH).splitlines()
+    ids = task_ids("\n".join(out))
+    assert list(ids) == ["Call Sam about the lease", "Buy soil",
+                         "Email the class", "Fix bike"]
     assert out == [
         "Errands",
-        f"- [ ] Call Sam about the lease {REF}",
-        f"  - [ ] Buy soil {REF}",
-        f"- [ ] Email the class {REF}",
-        f"- [ ] Fix bike {REF}",
+        f"- [ ] Call Sam about the lease [id:: {ids['Call Sam about the lease']}] {REF}",
+        f"  - [ ] Buy soil [id:: {ids['Buy soil']}] {REF}",
+        f"- [ ] Email the class [id:: {ids['Email the class']}] {REF}",
+        f"- [ ] Fix bike [id:: {ids['Fix bike']}] {REF}",
         "- [x] Paid rent",
         "- [ ]",
         "- [ ] Already tagged [source:: rocketbook] [source-ref:: 2026-08-01]",
         "Plain line with [ ] inside",
     ]
-    assert ingest.to_workbench_tasks(None, "2026-08-02") is None
+    assert ingest.to_workbench_tasks(None, WHEN, SCAN_HASH) is None
+
+
+def test_workbench_task_ids_are_stable_uuidv7():
+    """Ids are UUIDv7, unique per line, and the same on every run."""
+    first = task_ids(ingest.to_workbench_tasks(TASK_TEXT, WHEN, SCAN_HASH))
+    again = task_ids(ingest.to_workbench_tasks(TASK_TEXT, WHEN, SCAN_HASH))
+    other = task_ids(ingest.to_workbench_tasks(TASK_TEXT, WHEN, "sha256:" + "cd" * 32))
+    assert first == again
+    assert len(set(first.values())) == len(first)
+    assert not set(first.values()) & set(other.values())
+    for value in first.values():
+        parsed = uuid.UUID(value)
+        assert str(parsed) == value
+        assert parsed.version == 7
+        assert parsed.variant == uuid.RFC_4122
+        assert parsed.int >> 80 == int(WHEN.timestamp() * 1000)
 
 
 def test_workbench_tasks_off_by_default(tmp_path, vault):
@@ -398,8 +434,13 @@ def test_workbench_tasks_in_note_body(tmp_path, vault):
     fm, body = read_note(rb(vault) / "2026" / "08" / "Errands.md")
     assert fm["transcribed"] is True
     assert body.startswith("\n![[Errands.pdf]]\n\nErrands\n")
-    assert f"- [ ] Call Sam about the lease {REF}\n" in body
+    assert "Call Sam about the lease" in task_ids(body)
     assert "- [x] Paid rent\n" in body
+    again = tmp_path / "vault2"
+    again.mkdir()
+    ingest.process_email(email, again, workbench_tasks=True)
+    _, body2 = read_note(rb(again) / "2026" / "08" / "Errands.md")
+    assert body2 == body
 
 
 def test_cli_workbench_tasks_flag(tmp_path, vault):
@@ -414,4 +455,4 @@ def test_cli_workbench_tasks_flag(tmp_path, vault):
         capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     _, body = read_note(rb(vault) / "2026" / "08" / "Errands.md")
-    assert f"- [ ] Fix bike {REF}\n" in body
+    assert "Fix bike" in task_ids(body)

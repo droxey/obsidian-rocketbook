@@ -82,7 +82,7 @@ cat email.json | python raw/rocketbook/_processor/cli.py --vault-root .
 python raw/rocketbook/_processor/cli.py --vault-root . --input email.json \
   --ocr-cmd "tesseract {} stdout"
 
-# Optional Workbench tasks: open checkbox lines get source fields
+# Optional Workbench tasks: open checkbox lines get id and source fields
 python raw/rocketbook/_processor/cli.py --vault-root . --input email.json \
   --workbench-tasks
 ```
@@ -114,10 +114,13 @@ result = ingest.process_email(email_dict, "/path/to/vault", workbench_tasks=True
 - **Workbench tasks (off by default):** with `--workbench-tasks` (or
   `process_email(..., workbench_tasks=True)`), each open checkbox line in
   the transcription (`- [ ]`, `* [ ]`, `[ ]`, `☐`, with any indent) becomes
-  `- [ ] <text> [source:: rocketbook] [source-ref:: YYYY-MM-DD]`. The
-  date is the scan's UTC date. Checked boxes, empty boxes and lines that
-  already have `[source::` are not changed. The other Workbench fields
-  (`id`, `status`, `priority`, `area`, `owner`, dates, `rollovers`) are
+  `- [ ] <text> [id:: <uuidv7>] [source:: rocketbook] [source-ref:: YYYY-MM-DD]`.
+  The date is the scan's UTC date. The id is a UUIDv7 with the scan time
+  as its timestamp and the other bits from SHA256 of the scan hash and the
+  task's number in the scan, so each task has its own id and a re-ingest
+  of the same scan gives the same ids. Checked boxes, empty boxes and
+  lines that already have `[source::` are not changed. The other Workbench
+  fields (`status`, `priority`, `area`, `owner`, dates, `rollovers`) are
   set at triage, not here.
 - **Bundles:** a PDF with more than one page goes to `_bundles/`.
 - **Dedup:** SHA256 of the scan file. A known hash is skipped and
