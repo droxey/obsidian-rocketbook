@@ -29,6 +29,7 @@ from pathlib import Path
 SCAN_EXTS = (".pdf", ".jpg", ".jpeg", ".gif")
 OCR_EXTS = (".pdf", ".jpg", ".jpeg")
 TRANSCRIPT_EXT = ".txt"
+TRANSCRIPT_SUFFIX = "-transcription-beta"
 MAX_NAME = 80
 STORE_VERSION = 1
 
@@ -529,9 +530,21 @@ def _materialize(attachments, workdir):
     return out
 
 
+def _transcript_stem(filename):
+    """Return the scan stem a .txt belongs to.
+
+    Rocketbook names it ``<stem>-transcription-beta.txt``; ``<stem>.txt``
+    also pairs.
+    """
+    stem = Path(filename).stem
+    if stem.lower().endswith(TRANSCRIPT_SUFFIX):
+        return stem[:-len(TRANSCRIPT_SUFFIX)]
+    return stem
+
+
 def _pair_transcripts(scans, txts):
     """Map each scan to a .txt: same stem first, else the only .txt."""
-    by_stem = {Path(t["filename"]).stem: t for t in txts}
+    by_stem = {_transcript_stem(t["filename"]): t for t in txts}
     pairs = []
     for scan in scans:
         txt = by_stem.get(Path(scan["filename"]).stem)
