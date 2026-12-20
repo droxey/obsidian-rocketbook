@@ -456,3 +456,51 @@ def test_cli_workbench_tasks_flag(tmp_path, vault):
     assert proc.returncode == 0, proc.stderr
     _, body = read_note(rb(vault) / "2026" / "08" / "Errands.md")
     assert "Fix bike" in task_ids(body)
+
+
+# Transcription pairing. Rocketbook may name the transcription
+# "<scan stem>-transcription-beta.txt" (seen in open-source parsers).
+
+def add_text(email, name, text):
+    """Add a .txt attachment with the given text to the email."""
+    staging = Path(email["attachments"][0]["path"]).parent
+    path = staging / name
+    path.write_text(text, encoding="utf-8")
+    email["attachments"].append({"filename": name, "path": str(path)})
+
+
+def test_single_scan_pairs_transcription_beta_name(tmp_path, vault):
+    """A scan pairs with its <stem>-transcription-beta.txt."""
+    email = make_email(tmp_path, "", [("sample.pdf", "Notes.pdf")])
+    add_text(email, "Notes-transcription-beta.txt", "Notes text\n")
+    ingest.process_email(email, vault)
+    fm, body = read_note(rb(vault) / "2026" / "08" / "Notes.md")
+    assert fm["transcribed"] is True
+    assert "Notes text" in body
+
+
+def test_multi_scan_pairs_transcription_beta_names(tmp_path, vault):
+    """Each scan in a multi-scan email gets its own -transcription-beta text."""
+    email = make_email(tmp_path, "", [("sample.pdf", "Notes.pdf"),
+                                      ("sample.jpg", "Sketch.jpg")])
+    add_text(email, "Notes-transcription-beta.txt", "Notes text\n")
+    add_text(email, "Sketch-transcription-beta.txt", "Sketch text\n")
+    result = ingest.process_email(email, vault)
+    assert [item["transcribed"] for item in result["items"]] == [True, True]
+    _, notes = read_note(rb(vault) / "2026" / "08" / "Notes.md")
+    _, sketch = read_note(rb(vault) / "2026" / "08" / "Sketch.md")
+    assert "Notes text" in notes and "Sketch text" not in notes
+    assert "Sketch text" in sketch and "Notes text" not in sketch
+
+
+def test_multi_scan_pairs_exact_txt_names(tmp_path, vault):
+    """The exact <stem>.txt name still pairs in a multi-scan email."""
+    email = make_email(tmp_path, "", [("sample.pdf", "Notes.pdf"),
+                                      ("sample.jpg", "Sketch.jpg")])
+    add_text(email, "Notes.txt", "Notes text\n")
+    add_text(email, "Sketch.txt", "Sketch text\n")
+    ingest.process_email(email, vault)
+    _, notes = read_note(rb(vault) / "2026" / "08" / "Notes.md")
+    _, sketch = read_note(rb(vault) / "2026" / "08" / "Sketch.md")
+    assert "Notes text" in notes and "Sketch text" not in notes
+    assert "Sketch text" in sketch and "Notes text" not in sketch

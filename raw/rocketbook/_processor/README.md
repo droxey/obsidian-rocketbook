@@ -66,6 +66,11 @@ One JSON object per email:
 Scan types: `.pdf`, `.jpg`, `.jpeg`, `.gif`. A `.txt` is the OCR
 transcription. Other attachments are ignored.
 
+A `.txt` pairs with the scan that has the same stem:
+`Notes-transcription-beta.txt` or `Notes.txt` pairs with `Notes.pdf`.
+This works for each scan in an email with more than one scan. If the
+email has one scan and one `.txt`, they pair whatever the names are.
+
 ## Usage
 
 ```bash
